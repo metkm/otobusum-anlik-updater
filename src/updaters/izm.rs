@@ -12,8 +12,8 @@ use crate::{
     models::{
         database::{DatabaseLine, DatabaseLineStop, DatabaseRoute, DatabaseTimetable, LatLng},
         izm::{
-            Direction, EshotLineResponse, EshotLineStation, IzmLine, IzmLinesResponse,
-            IzmLoginBody, IzmLoginBodyResponse, IzmSearchResponse, IzmSearchResult,
+            Direction, EshotLineResponse, EshotLineStation, IzmLinesResponse, IzmLoginBody,
+            IzmLoginBodyResponse, IzmSearchResponse, IzmSearchResult,
         },
         token::Token,
         updater::Updater,
@@ -59,12 +59,17 @@ impl Updater for IzmUpdater {
             .json::<IzmLoginBodyResponse>()
             .await?;
 
-        info!("{:?}", login_response);
-
+        info!("got login token {}", login_response.data.token);
         info!("getting anonymous user using login token");
+
         let anonymous_response = client
             .get("https://appapi.eshot.gov.tr/api/TransportationUser/getAnonymousUser")
-            .headers(self.headers.clone())
+            .header(
+                "authorization",
+                format!("bearer {}", login_response.data.token),
+            )
+            .header("Content-Type", "application/json")
+            .header("Accept-Encoding", "gzip")
             .send()
             .await?
             .json::<IzmLoginBodyResponse>()
@@ -82,39 +87,25 @@ impl Updater for IzmUpdater {
     ) -> Result<(), anyhow::Error> {
         info!("getting lines");
 
-        let mut lines: Vec<IzmLine> = Vec::with_capacity(400);
-        let mut stop = false;
-        let mut offset = 0;
+        let lines = rq
+            .request(|http, _| {
+                http.get("https://acikveriwapi.izmir.bel.tr/AcikVeriEshot/Hatlar/HatlariGetir")
+            })
+            .await?
+            .json::<IzmLinesResponse>()
+            .await?
+            .data;
 
-        while !stop {
-            info!("getting lines offset {offset}");
-
-            let response = rq
-                .request(|http, _| {
-                    http.get("https://acikveri.bizizmir.com/api/3/action/datastore_search")
-                        .query(&vec![
-                            ("resource_id", "bd6c84f8-49ba-4cf4-81f8-81a0fbb5caa3"),
-                            ("offset", &offset.to_string()),
-                        ])
-                })
-                .await?
-                .json::<IzmLinesResponse>()
-                .await?;
-
-            lines.extend(response.result.records);
-            offset += 100;
-
-            if offset > response.result.total {
-                stop = true;
-            }
-        }
-        
         let mapper = TitlecaseMapper::new();
 
         let lines_insert_result = QueryBuilder::new("INSERT INTO lines (code, name, city)")
             .push_values(&lines, |mut b, record| {
-                b.push_bind(record.line_code.to_string());
-                b.push_bind(String::from(mapper.titlecase_segment_to_string(&record.line_name, &langid!("tr-TR"), Default::default())));
+                b.push_bind(&record.line_code);
+                b.push_bind(String::from(mapper.titlecase_segment_to_string(
+                    &record.line_name,
+                    &langid!("tr-TR"),
+                    Default::default(),
+                )));
                 b.push_bind("izmir");
             })
             .push(
@@ -303,7 +294,11 @@ impl Updater for IzmUpdater {
                 )
                 .push_values(&stops, |mut b, station| {
                     b.push_bind(station.id)
-                        .push_bind(String::from(mapper.titlecase_segment_to_string(&station.name, &langid!("tr-TR"), Default::default())))
+                        .push_bind(String::from(mapper.titlecase_segment_to_string(
+                            &station.name,
+                            &langid!("tr-TR"),
+                            Default::default(),
+                        )))
                         .push_bind(station.lng)
                         .push_bind(station.lat)
                         .push_bind("izmir");

@@ -110,7 +110,11 @@ impl Updater for IstUpdater {
         let lines_insert_result = QueryBuilder::new("INSERT INTO lines (code, name, city)")
             .push_values(bus_lines, |mut b, new_line| {
                 b.push_bind(new_line.line_code);
-                b.push_bind(String::from(mapper.titlecase_segment_to_string(&new_line.line_name, &langid!("tr-TR"), Default::default())));
+                b.push_bind(String::from(mapper.titlecase_segment_to_string(
+                    &new_line.line_name,
+                    &langid!("tr-TR"),
+                    Default::default(),
+                )));
                 b.push_bind("istanbul");
             })
             .push(
@@ -330,11 +334,15 @@ impl Updater for IstUpdater {
                 .push_values(&stops, |mut b, record| {
                     let location = geo_types::Geometry::Point(geo_types::Point(geo_types::Coord {
                         x: record.stop_geo.x,
-                        y: record.stop_geo.y
+                        y: record.stop_geo.y,
                     }));
 
                     b.push_bind(record.stop_code)
-                        .push_bind(String::from(mapper.titlecase_segment_to_string(&record.name, &langid!("tr-TR"), Default::default())))
+                        .push_bind(String::from(mapper.titlecase_segment_to_string(
+                            &record.name,
+                            &langid!("tr-TR"),
+                            Default::default(),
+                        )))
                         .push_bind(record.stop_geo.x)
                         .push_bind(record.stop_geo.y)
                         .push_bind(geozero::wkb::Encode(location))

@@ -2,13 +2,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 pub struct IzmLine {
-    #[serde(alias = "HAT_NO")]
-    pub line_code: u32,
-    #[serde(alias = "HAT_ADI")]
+    #[serde(alias = "HatNo")]
+    pub line_code: String,
+    #[serde(alias = "HatAdi")]
     pub line_name: String,
-    #[serde(alias = "HAT_BASLANGIC")]
+    #[serde(alias = "HatBaslangic")]
     pub line_start: String,
-    #[serde(alias = "HAT_BITIS")]
+    #[serde(alias = "HatBitis")]
     pub line_end: String,
 }
 
@@ -20,7 +20,8 @@ pub struct IzmLinesResult {
 
 #[derive(Serialize, Deserialize)]
 pub struct IzmLinesResponse {
-    pub result: IzmLinesResult,
+    #[serde(rename(deserialize = "Data"))]
+    pub data: Vec<IzmLine>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
