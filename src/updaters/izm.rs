@@ -4,13 +4,13 @@ use chrono::NaiveTime;
 use icu::locale::langid;
 use icu_casemap::TitlecaseMapper;
 use reqwest::header::HeaderMap;
-use sqlx::{PgPool, QueryBuilder, types::Json};
+use sqlx::{PgPool, QueryBuilder};
 use tracing::{info, warn};
 
 use crate::{
     constants::SLEEP_DURATION,
     models::{
-        database::{DatabaseLine, DatabaseLineStop, DatabaseRoute, DatabaseTimetable, LatLng},
+        database::{DatabaseLine, DatabaseLineStop, DatabaseRoute, DatabaseTimetable},
         izm::{
             Direction, EshotLineResponse, EshotLineStation, IzmLinesResponse, IzmLoginBody,
             IzmLoginBodyResponse, IzmSearchResponse, IzmSearchResult,
@@ -290,24 +290,31 @@ impl Updater for IzmUpdater {
                     .collect();
 
                 let insert_stops_result = QueryBuilder::new(
-                    "INSERT INTO stops (stop_code, stop_name, x_coord, y_coord, city)",
+                    "INSERT INTO stops (stop_code, name, lng, lat, location, city)",
                 )
-                .push_values(&stops, |mut b, station| {
-                    b.push_bind(station.id)
+                .push_values(&stops, |mut b, record| {
+                    let location = geo_types::Geometry::Point(geo_types::Point(geo_types::Coord {
+                        x: record.lng,
+                        y: record.lat,
+                    }));
+
+                    b.push_bind(record.id)
                         .push_bind(String::from(mapper.titlecase_segment_to_string(
-                            &station.name,
+                            &record.name,
                             &langid!("tr-TR"),
                             Default::default(),
                         )))
-                        .push_bind(station.lng)
-                        .push_bind(station.lat)
+                        .push_bind(record.lng)
+                        .push_bind(record.lat)
+                        .push_bind(geozero::wkb::Encode(location))
                         .push_bind("izmir");
                 })
                 .push(
                     "ON CONFLICT (stop_code, city) DO UPDATE SET
-                            stop_name=EXCLUDED.stop_name,
-                            x_coord=EXCLUDED.x_coord,
-                            y_coord=EXCLUDED.y_coord",
+                            name=EXCLUDED.name,
+                            lng=EXCLUDED.lng,
+                            lat=EXCLUDED.lat,
+                            location=EXCLUDED.location",
                 )
                 .build()
                 .execute(db)
@@ -369,7 +376,7 @@ impl Updater for IzmUpdater {
                     &route_code
                 );
 
-                let mut latlngs: Vec<LatLng> = Vec::new();
+                let mut latlngs: Vec<geo_types::Coord<f64>> = Vec::new();
 
                 for line in route.tracks {
                     let pairs = line.split_whitespace();
@@ -379,13 +386,16 @@ impl Updater for IzmUpdater {
                             let x_parsed = x.parse::<f64>().unwrap();
                             let y_parsed = y.parse::<f64>().unwrap();
 
-                            latlngs.push(LatLng {
-                                lng: x_parsed,
-                                lat: y_parsed,
+                            latlngs.push(geo_types::Coord {
+                                x: x_parsed,
+                                y: y_parsed,
                             });
                         }
                     }
                 }
+
+                let line = geo_types::LineString::new(latlngs);
+                let geo = geo_types::Geometry::LineString(line);
 
                 let insert_route_paths = sqlx::query!(
                     r#"
@@ -397,7 +407,7 @@ impl Updater for IzmUpdater {
                             path=EXCLUDED.path
                     "#,
                     &route_code,
-                    Json(latlngs) as _,
+                    geozero::wkb::Encode(geo) as _,
                     "izmir"
                 )
                 .execute(db)
